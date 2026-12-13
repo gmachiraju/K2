@@ -126,6 +126,18 @@ def main():
     sp = spearmanr(samp["frac_ho"], samp["survival"])
     rows.append({"analysis": "spearman_survival_months", "n": len(samp), "metric": "rho", "value": float(sp.statistic), "p": float(sp.pvalue)})
 
+    # Opposite polarity (score < 0) and destructive-hub decomposition (Group 10 vs Group 8)
+    neg_samp = meta.groupby("sample_id").agg(frac_neg=("score_ho", lambda s: (s < 0).mean())).reset_index()
+    dfm = dfm.merge(neg_samp, on="sample_id", how="left")
+    for name, col in [
+        ("cox_mv_score_lt0", "frac_neg"),
+        ("cox_mv_group10", "g10"),
+        ("cox_mv_group8", "g8"),
+    ]:
+        z = (dfm[col] - dfm[col].mean()) / dfm[col].std()
+        c_m = PHReg(dfm["survival"], pd.concat([z.rename("z"), dfm[["stage_ord", "is_A", "is_S", "age_z", "sex"]]], axis=1), status=dfm["event"]).fit()
+        rows.append({"analysis": name, "n": len(dfm), "metric": "HR_per_SD", "value": float(np.exp(c_m.params[0])), "p": float(c_m.pvalues[0])})
+
     out = pd.DataFrame(rows)
     out.to_csv(OUT_CSV, index=False)
     print(out.to_string(index=False))
