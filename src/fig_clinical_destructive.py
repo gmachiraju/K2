@@ -1,5 +1,6 @@
 """
-Clinical AJCC-stage validation and destructive Group-10-border signature figure.
+Main Fig. 7: Clinical AJCC-stage validation, destructive Group-10-border signature,
+and spatial visualization of destructive Group-10 nests in a class-0 (<5-year survival) biopsy.
 
 Panels:
   A  Multivariable Cox proportional hazards forest plot (n=253 AJCC-staged patients, 94 deaths;
@@ -12,6 +13,11 @@ Panels:
   C  Conserved destructive border signature of Group-10-adjacent cells (n10 > 0, n8 == 0) inside
      Groups 11, 5, and 0 (held-out AUROC 0.854, 0.837, 0.809 on 51 unseen biopsies): diverging
      log2 fold-change dot-matrix across key proliferation/mTORC1/MAPK and differentiation/brake markers.
+  D  Spatial architecture of destructive Group-10 nests and their Group-10-adjacent border cells in
+     class-0 biopsy S19 (AJCC Stage IA squamous, deceased at 10.7 months; 33.7% Group 10, 0% Group 8):
+     (left) full core highlighting Group 10 nests and Group-10-adjacent border cells in Groups 0, 5, 11;
+     (middle) zoomed tumor-border interface showing Group 10 nests abutting Group 0 and Group 5 cells;
+     (right) single-cell raw p4EBP1 expression (percentile-clipped) across the same biopsy core.
 
 Writes docs/Springer_Nature_LaTeX_Template/figures/fig_clinical_destructive.{pdf,png}.
 
@@ -19,6 +25,7 @@ Usage:
   python src/fig_clinical_destructive.py
 """
 import os
+import pickle
 import sys
 
 sys.path.insert(1, "/oak/stanford/groups/paragm/gautam/prospection/K2/src")
@@ -26,6 +33,9 @@ sys.path.insert(1, "/oak/stanford/groups/paragm/gautam/prospection/K2/src")
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.patches as patches
+from matplotlib.collections import LineCollection
+from matplotlib.lines import Line2D
 import numpy as np
 import pandas as pd
 from statsmodels.duration.hazard_regression import PHReg
@@ -35,8 +45,12 @@ import fig_common as fc
 OPT = os.path.join(fc.OUT, "optionA_sign")
 CLINICAL_CSV = os.path.join(fc.HAZY_DATA, "GE_Lung", "full_clinical.csv")
 META_PKL = os.path.join(OPT, "cell_salience_table.pkl")
+COUNTS_PKL = os.path.join(fc.OUT, "prospect_neighbor_counts.pkl")
 VAL_CSV = os.path.join(OPT, "clinical_stage_validation.csv")
 BORDER_CSV = os.path.join(OPT, "group10_border_summary.csv")
+BETAS_CSV = os.path.join(OPT, "betas_12groups.csv")
+
+EXAMPLE_C0_SID = 19  # AJCC Stage IA squamous, deceased at 10.7 months, 33.7% Group 10, 0% Group 8
 
 INK, DARK, MUTED, LIGHT, GRID, SURFACE = "#111111", "#333333", "#666666", "#b8b8b4", "#e6e6e2", "#fcfcfb"
 RED, BLUE = "#C8312B", "#2D6DB5"
@@ -104,17 +118,74 @@ def compute_cox_rows():
     return rows
 
 
+def load_example_c0(sid=EXAMPLE_C0_SID):
+    graph_path = None
+    for pat in (f"S{sid}_joint_concept.obj", f"S{sid}.obj"):
+        p = os.path.join(fc.GRAPHS_DIR, pat)
+        if os.path.exists(p):
+            graph_path = p
+            break
+    with open(graph_path, "rb") as f:
+        G = pickle.load(f)
+    counts = pd.read_pickle(COUNTS_PKL)
+    sub_c = counts[counts["sample_id"] == sid].set_index("node")
+    feats = list(pd.read_csv(BETAS_CSV, index_col=0).columns)
+    p4_idx = feats.index("P4EBP1")
+
+    nodes = sorted(G.nodes)
+    xy = np.array([G.nodes[n]["center_coord"] for n in nodes], dtype=np.float32)
+    grp = np.array([int(G.nodes[n]["concept"]) for n in nodes], dtype=np.int16)
+    n10 = sub_c.reindex(nodes)["n10"].to_numpy(dtype=np.int32)
+    p4 = np.array([float(G.nodes[n]["raw"][p4_idx]) for n in nodes], dtype=np.float32)
+    segs = [(G.nodes[i]["center_coord"], G.nodes[j]["center_coord"]) for i, j in G.edges]
+    return xy, grp, n10, p4, segs
+
+
+def find_best_zoom_box(xy, grp, n10, box_frac=0.34):
+    """Find a square zoom window maximizing co-presence of Group 10 nests and Group 0/5/11 border cells."""
+    xmin, ymin = xy.min(axis=0)
+    xmax, ymax = xy.max(axis=0)
+    w = (xmax - xmin) * box_frac
+    h = (ymax - ymin) * box_frac
+    is_g10 = grp == 10
+    is_b0 = (grp == 0) & (n10 > 0)
+    is_b5 = (grp == 5) & (n10 > 0)
+    best_score, best_box = -1.0, (xmin, ymin, xmin + w, ymin + h)
+    for x0 in np.linspace(xmin, xmax - w, 24):
+        for y0 in np.linspace(ymin, ymax - h, 24):
+            in_box = (xy[:, 0] >= x0) & (xy[:, 0] <= x0 + w) & (xy[:, 1] >= y0) & (xy[:, 1] <= y0 + h)
+            c10 = int((in_box & is_g10).sum())
+            c0 = int((in_box & is_b0).sum())
+            c5 = int((in_box & is_b5).sum())
+            score = min(c10, 260) * 1.0 + min(c0, 180) * 1.5 + min(c5, 90) * 2.5
+            if c10 >= 80 and c0 >= 40 and c5 >= 20 and score > best_score:
+                best_score = score
+                best_box = (x0, y0, x0 + w, y0 + h)
+    return best_box
+
+
 def main():
     cox_rows = compute_cox_rows()
     val = pd.read_csv(VAL_CSV).set_index("analysis")
     bdf = pd.read_csv(BORDER_CSV)
+    xy, grp, n10, p4, segs = load_example_c0(EXAMPLE_C0_SID)
+    zx0, zy0, zx1, zy1 = find_best_zoom_box(xy, grp, n10, box_frac=0.34)
 
-    fig = plt.figure(figsize=(15.8, 5.0), facecolor="white")
-    gs = fig.add_gridspec(1, 4, width_ratios=[1.30, 1.15, 1.38, 0.07], wspace=0.46)
-    axA = fig.add_subplot(gs[0, 0])
-    axB = fig.add_subplot(gs[0, 1])
-    axC = fig.add_subplot(gs[0, 2])
-    cax = fig.add_subplot(gs[0, 3])
+    fig = plt.figure(figsize=(15.8, 9.8), facecolor="white")
+    gs_outer = fig.add_gridspec(2, 1, height_ratios=[1.05, 1.00], hspace=0.33)
+    gs_top = gs_outer[0].subgridspec(1, 4, width_ratios=[1.30, 1.15, 1.38, 0.07], wspace=0.46)
+    gs_bot = gs_outer[1].subgridspec(1, 4, width_ratios=[1.15, 1.15, 1.15, 0.06], wspace=0.14)
+
+    axA = fig.add_subplot(gs_top[0, 0])
+    axB = fig.add_subplot(gs_top[0, 1])
+    axC = fig.add_subplot(gs_top[0, 2])
+    caxC = fig.add_subplot(gs_top[0, 3])
+
+    axD1 = fig.add_subplot(gs_bot[0, 0])
+    axD2 = fig.add_subplot(gs_bot[0, 1])
+    axD3 = fig.add_subplot(gs_bot[0, 2])
+    caxD = fig.add_subplot(gs_bot[0, 3])
+
     for ax in (axA, axB, axC):
         ax.set_facecolor(SURFACE)
         ax.spines["top"].set_visible(False)
@@ -250,22 +321,104 @@ def main():
 
     sm_m = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
     sm_m.set_array([])
-    cbar = fig.colorbar(sm_m, cax=cax)
-    cbar.set_label("Univariate log2FC\n(adjacent vs. non-adjacent)", fontsize=8.0)
-    cbar.ax.tick_params(labelsize=7.6)
+    cbarC = fig.colorbar(sm_m, cax=caxC)
+    cbarC.set_label("Univariate log2FC\n(adjacent vs. non-adjacent)", fontsize=8.0)
+    cbarC.ax.tick_params(labelsize=7.6)
 
-    # Shift axB/axC/cax slightly right to give Panel A's HR annotations clean breathing room
-    posA = axA.get_position()
-    posB = axB.get_position()
-    posC = axC.get_position()
-    posCb = cax.get_position()
+    # Shift top row slightly to give Panel A HR annotations clean room
+    posA, posB, posC, posCb = axA.get_position(), axB.get_position(), axC.get_position(), caxC.get_position()
     axA.set_position([posA.x0, posA.y0, posA.width * 0.84, posA.height])
     axB.set_position([posB.x0 + 0.035, posB.y0, posB.width * 0.98, posB.height])
     axC.set_position([posC.x0 + 0.035, posC.y0, posC.width * 0.98, posC.height])
-    cax.set_position([posC.x0 + 0.035 + posC.width * 0.98 + 0.015, posCb.y0 + 0.07, posCb.width * 0.85, posCb.height * 0.86])
+    caxC.set_position([posC.x0 + 0.035 + posC.width * 0.98 + 0.015, posCb.y0 + 0.03, posCb.width * 0.85, posCb.height * 0.88])
 
-    for ax, letter, x in ((axA, "A", -0.35), (axB, "B", -0.20), (axC, "C", -0.26)):
-        ax.text(x, 1.09, letter, transform=ax.transAxes, fontsize=14, fontweight="bold", color=INK)
+    # ---------------- Panel D: Spatial Group-10 Nests & Borders in Class-0 Biopsy S19 ----------------
+    col_bg = "#dfdfd9"
+    col_g10 = fc.GROUP_COLORS[10]
+    col_g0 = fc.GROUP_COLORS[0]
+    col_g5 = fc.GROUP_COLORS[5]
+    col_g11 = fc.GROUP_COLORS[11]
+
+    m_g10 = grp == 10
+    m_b0 = (grp == 0) & (n10 > 0)
+    m_b5 = (grp == 5) & (n10 > 0)
+    m_b11 = (grp == 11) & (n10 > 0)
+    m_other = ~(m_g10 | m_b0 | m_b5 | m_b11)
+
+    def draw_nests(ax, s_bg=3.5, s_fg=6.5, edge_alpha=0.14, edge_lw=0.06, zoom=False):
+        ax.set_facecolor("white")
+        ax.add_collection(LineCollection(segs, colors=(0.55, 0.55, 0.55, edge_alpha), linewidths=edge_lw, zorder=1))
+        ax.scatter(xy[m_other, 0], xy[m_other, 1], s=s_bg, c=col_bg, linewidths=0, zorder=2)
+        ax.scatter(xy[m_g10, 0], xy[m_g10, 1], s=s_fg, c=[col_g10], linewidths=0, zorder=3)
+        ax.scatter(xy[m_b0, 0], xy[m_b0, 1], s=s_fg * 1.15, c=[col_g0], linewidths=0, zorder=4)
+        ax.scatter(xy[m_b5, 0], xy[m_b5, 1], s=s_fg * 1.25, c=[col_g5], edgecolors=INK if zoom else "none", linewidths=0.25 if zoom else 0, zorder=5)
+        if m_b11.any():
+            ax.scatter(xy[m_b11, 0], xy[m_b11, 1], s=s_fg * 1.35, c=[col_g11], edgecolors=INK, linewidths=0.35, zorder=6)
+        ax.set_aspect("equal")
+        ax.axis("off")
+
+    # D1: Full biopsy core S19
+    draw_nests(axD1, s_bg=3.8, s_fg=5.2, edge_alpha=0.14, edge_lw=0.06, zoom=False)
+    rect = patches.Rectangle((zx0, zy0), zx1 - zx0, zy1 - zy0, linewidth=1.3, edgecolor=INK, facecolor="none", ls="--", zorder=8)
+    axD1.add_patch(rect)
+    axD1.set_title(
+        f"Class 0 (<5-yr survival): S{EXAMPLE_C0_SID}\nStage IA squamous, died at 10.7 mo (33.7% Group 10)",
+        fontsize=9.2, fontweight="bold", pad=6,
+    )
+
+    # D2: Zoomed interface of S19
+    draw_nests(axD2, s_bg=18.0, s_fg=28.0, edge_alpha=0.22, edge_lw=0.25, zoom=True)
+    axD2.set_xlim(zx0, zx1)
+    axD2.set_ylim(zy0, zy1)
+    for sp in axD2.spines.values():
+        sp.set_visible(True)
+        sp.set_edgecolor(INK)
+        sp.set_linestyle("--")
+        sp.set_linewidth(1.1)
+    axD2.set_xticks([])
+    axD2.set_yticks([])
+    axD2.axis("on")
+    axD2.set_title("Zoomed destructive interface\n(Group 10 nests bordering Groups 0 & 5)", fontsize=9.2, fontweight="bold", pad=6)
+
+    # Shared legend under D1–D2
+    handles = [
+        Line2D([0], [0], marker="o", color="w", markerfacecolor=col_g10, markersize=7.5, label=f"Group 10 nest (n={m_g10.sum():,})"),
+        Line2D([0], [0], marker="o", color="w", markerfacecolor=col_g0, markersize=7.5, label=f"Group 0 bordering G10 (n={m_b0.sum():,})"),
+        Line2D([0], [0], marker="o", color="w", markerfacecolor=col_g5, markeredgecolor=INK, markeredgewidth=0.4, markersize=7.5, label=f"Group 5 bordering G10 (n={m_b5.sum():,})"),
+        Line2D([0], [0], marker="o", color="w", markerfacecolor=col_g11, markeredgecolor=INK, markeredgewidth=0.4, markersize=7.5, label=f"Group 11 bordering G10 (n={m_b11.sum()})"),
+        Line2D([0], [0], marker="o", color="w", markerfacecolor=col_bg, markersize=7.0, label="Other cells (0% Group 8)"),
+    ]
+    axD1.legend(
+        handles=handles, loc="upper center", bbox_to_anchor=(1.08, -0.02),
+        ncol=5, frameon=False, fontsize=7.8, handletextpad=0.35, columnspacing=1.0,
+    )
+
+    # D3: Raw p4EBP1 expression on exact same biopsy S19!
+    axD3.set_facecolor("white")
+    axD3.add_collection(LineCollection(segs, colors=(0.55, 0.55, 0.55, 0.14), linewidths=0.06, zorder=1))
+    p_lo, p_hi = np.percentile(p4, [5, 95])
+    norm_p4 = matplotlib.colors.Normalize(vmin=p_lo, vmax=p_hi)
+    sc_p4 = axD3.scatter(xy[:, 0], xy[:, 1], s=4.8, c=p4, cmap="magma_r", norm=norm_p4, linewidths=0, zorder=2)
+    rect3 = patches.Rectangle((zx0, zy0), zx1 - zx0, zy1 - zy0, linewidth=1.1, edgecolor=INK, facecolor="none", ls="--", zorder=5)
+    axD3.add_patch(rect3)
+    axD3.set_aspect("equal")
+    axD3.axis("off")
+    axD3.set_title(f"In situ p4EBP1 intensity (S{EXAMPLE_C0_SID})\n(5th–95th percentile; aligns with Group 10 nests)", fontsize=9.2, fontweight="bold", pad=6)
+
+    cbarD = fig.colorbar(sc_p4, cax=caxD)
+    cbarD.set_label("Raw p4EBP1 intensity", fontsize=8.0)
+    cbarD.ax.tick_params(labelsize=7.5)
+    posD3, posCd = axD3.get_position(), caxD.get_position()
+    caxD.set_position([posD3.x1 + 0.012, posCd.y0 + 0.04, posCd.width * 0.9, posCd.height * 0.80])
+
+    # Panel letters
+    for ax, letter, x, y in (
+        (axA, "A", -0.35, 1.09),
+        (axB, "B", -0.20, 1.09),
+        (axC, "C", -0.26, 1.09),
+        (axD1, "D", -0.10, 1.07),
+    ):
+        ax.text(x, y, letter, transform=ax.transAxes, fontsize=14, fontweight="bold", color=INK)
 
     for ext in ("pdf", "png"):
         out = os.path.join(fc.FIG_DIR, f"fig_clinical_destructive.{ext}")
