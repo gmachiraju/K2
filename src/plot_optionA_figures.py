@@ -217,7 +217,7 @@ def build_fig4(betas_df, vol_df):
     cbar2 = fig.colorbar(sm_sal, cax=cax2)
     cbar2.set_label("Inner circle ([+] rows): within-group\nsalience β (score > 0 vs. score ≤ 0)", fontsize=10.5)
 
-    ax.set_title("Feature importance across all 12 cell groups ([+] mortality-active; [−] survival-leaning)  ·  "
+    ax.set_title("Feature importance across all 12 cell groups ([+] 5-yr-survival-active; [−] <5-yr-survival-leaning)  ·  "
                  "inner circle ([+] rows) = within-group score > 0 vs. ≤ 0 β (|β| ≥ 0.5)  ·  bold box = DE sig.",
                  fontsize=11.8, loc="left", pad=10)
     fig.subplots_adjust(left=0.07, right=0.92, top=0.94, bottom=0.18)

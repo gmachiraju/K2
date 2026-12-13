@@ -48,8 +48,8 @@ import prospect_population as pp
 import run_verifier_suite as rvs
 
 SAMPLES = [
-    (87, "Class 1 (5-yr mortality): S87"),
-    (46, "Class 0 (5-yr survival): S46"),
+    (87, "Class 1 (≥5-yr survival): S87"),
+    (46, "Class 0 (<5-yr survival): S46"),
 ]
 COUNTS_PKL = os.path.join(fc.OUT, "prospect_neighbor_counts.pkl")
 OUT_BASE = os.path.join(fc.FIG_DIR, "figS_binarization_compare")
