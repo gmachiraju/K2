@@ -50,7 +50,7 @@ def _map(ax, G, node_colors, title, edges=True):
     xy = np.array([G.nodes[n]["center_coord"] for n in G.nodes])
     if edges:
         segs = [(G.nodes[i]["center_coord"], G.nodes[j]["center_coord"]) for i, j in G.edges]
-        ax.add_collection(LineCollection(segs, colors=(0.4, 0.4, 0.4, 1.0), linewidths=0.08, zorder=1))
+        ax.add_collection(LineCollection(segs, colors=(0.55, 0.55, 0.55, 0.14), linewidths=0.06, zorder=1))
     ax.scatter(xy[:, 0], xy[:, 1], s=2.5, c=node_colors, linewidths=0, zorder=2)
     ax.set_aspect("equal")
     ax.axis("off")

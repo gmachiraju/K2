@@ -68,7 +68,7 @@ def draw_tissue(ax, G, nodes, cvals, title, cmap=None, norm=None, edges=True):
     xy = np.array([G.nodes[n]["center_coord"] for n in nodes])
     if edges:
         segs = [(G.nodes[i]["center_coord"], G.nodes[j]["center_coord"]) for i, j in G.edges]
-        ax.add_collection(LineCollection(segs, colors=(0.45, 0.45, 0.45, 0.55), linewidths=0.08, zorder=1))
+        ax.add_collection(LineCollection(segs, colors=(0.55, 0.55, 0.55, 0.14), linewidths=0.06, zorder=1))
     sc = ax.scatter(xy[:, 0], xy[:, 1], s=2.6, c=cvals, cmap=cmap, norm=norm, linewidths=0, zorder=2)
     ax.set_aspect("equal")
     ax.axis("off")

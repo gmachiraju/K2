@@ -153,8 +153,8 @@ def build_fig2(meta):
 
 
 def build_fig4(betas_df, vol_df):
-    """Fig 4: 12x34 OvR elastic-net betas (all 12 groups, sample-level split) + DE bolding."""
-    print("\n=== Building Fig. 4 (12-group OvR betas + DE bolding) ===", flush=True)
+    """Fig 3 (file fig4_group_features): 12x34 OvR betas + DE bolding + within-group salience inner-circle overlay."""
+    print("\n=== Building Fig. 3 (12-group OvR betas + within-group salience overlay) ===", flush=True)
     feats = list(betas_df.columns)
     groups = list(range(12))
     beta = betas_df.loc[[f"Group {g}" for g in groups], feats].to_numpy()
@@ -163,8 +163,20 @@ def build_fig4(betas_df, vol_df):
     disagree = sig & (np.sign(beta) != np.sign(l2fc)) & (beta != 0)
     print(f"  Significant bold entries: {int(sig.sum())}/{sig.size}; opposite sign to beta: {int(disagree.sum())}")
 
+    # Load within-group salience betas (score > 0 vs score <= 0 inside the 6 [+] active groups)
+    sal_path = os.path.join(OPT_DIR, "within_group_salience_betas.csv")
+    sal_df = pd.read_csv(sal_path, index_col=0).reindex(columns=feats)
+    vmax_sal = float(np.abs(sal_df.to_numpy()).max())
+    cmap_bwr = plt.get_cmap("bwr")
+    norm_sal = matplotlib.colors.Normalize(vmin=-vmax_sal, vmax=vmax_sal)
+
     vmax = np.abs(beta).max()
-    fig, ax = plt.subplots(figsize=(20, 12))
+    fig = plt.figure(figsize=(21.2, 12.6), facecolor="white")
+    gs = fig.add_gridspec(2, 2, width_ratios=[40, 1.15], height_ratios=[1, 1], wspace=0.04, hspace=0.14)
+    ax = fig.add_subplot(gs[:, 0])
+    cax1 = fig.add_subplot(gs[0, 1])
+    cax2 = fig.add_subplot(gs[1, 1])
+
     im = ax.imshow(beta, cmap="bwr", vmin=-vmax, vmax=vmax, aspect="auto")
     ax.set_xticks(np.arange(len(feats)), feats, rotation=90, fontsize=11)
     ylabels = [f"Group {g} {'[+]' if g in ACTIVE_GROUPS else '[−]'}" for g in groups]
@@ -175,30 +187,50 @@ def build_fig4(betas_df, vol_df):
     ax.tick_params(which="minor", length=0)
     for s in ax.spines.values():
         s.set_visible(False)
-    for i in range(beta.shape[0]):
-        for j in range(beta.shape[1]):
+
+    sal_xs, sal_ys, sal_cs, sal_ss = [], [], [], []
+    for i, g in enumerate(groups):
+        is_act = g in ACTIVE_GROUPS
+        for j, f in enumerate(feats):
             v = beta[i, j]
-            ax.text(j, i, f"{v:.2f}", ha="center", va="center", fontsize=8.5,
+            y_txt = i - 0.18 if is_act else i
+            ax.text(j, y_txt, f"{v:.2f}", ha="center", va="center", fontsize=8.0 if is_act else 8.5,
                     fontweight="bold" if sig[i, j] else "normal",
-                    color="white" if abs(v) > 0.6 * vmax else INK)
+                    color="white" if abs(v) > 0.6 * vmax else INK, zorder=4)
             if sig[i, j]:
                 ax.add_patch(plt.Rectangle((j - 0.45, i - 0.45), 0.9, 0.9, fill=False,
                                            edgecolor=INK, linewidth=2, zorder=3))
-    cbar = fig.colorbar(im, ax=ax, fraction=0.025, pad=0.01)
-    cbar.set_label("β coefficient (12-way one-vs-rest ElasticNet, sample-level split)", fontsize=12)
-    ax.set_title("Feature importance across all 12 cell groups ([+] mortality-active score > 0; [−] survival-leaning score ≤ 0)  ·  "
-                 "bold + outlined = DE significant (FDR < 0.05, |log2FC| ≥ log2 1.5)", fontsize=12.5, loc="left")
-    fig.tight_layout()
+            if is_act:
+                bs = float(sal_df.at[f"Group {g}", f])
+                if abs(bs) >= 0.5:
+                    sal_xs.append(j)
+                    sal_ys.append(i + 0.21)
+                    sal_cs.append(cmap_bwr(norm_sal(bs)))
+                    sal_ss.append(38.0 + 185.0 * min(abs(bs) / vmax_sal, 1.0))
+
+    ax.scatter(sal_xs, sal_ys, s=sal_ss, c=sal_cs, edgecolors="#222222", linewidths=0.75, zorder=5)
+
+    cbar1 = fig.colorbar(im, cax=cax1)
+    cbar1.set_label("Cell color: 12-way OvR β\n(all cells of group vs. rest)", fontsize=10.5)
+    sm_sal = plt.cm.ScalarMappable(cmap=cmap_bwr, norm=norm_sal)
+    sm_sal.set_array([])
+    cbar2 = fig.colorbar(sm_sal, cax=cax2)
+    cbar2.set_label("Inner circle ([+] rows): within-group\nsalience β (score > 0 vs. score ≤ 0)", fontsize=10.5)
+
+    ax.set_title("Feature importance across all 12 cell groups ([+] mortality-active; [−] survival-leaning)  ·  "
+                 "inner circle ([+] rows) = within-group score > 0 vs. ≤ 0 β (|β| ≥ 0.5)  ·  bold box = DE sig.",
+                 fontsize=11.8, loc="left", pad=10)
+    fig.subplots_adjust(left=0.07, right=0.92, top=0.94, bottom=0.18)
     for ext in ("pdf", "png"):
         out = os.path.join(fc.FIG_DIR, f"fig4_group_features.{ext}")
-        fig.savefig(out, dpi=250, facecolor="white")
+        fig.savefig(out, dpi=250, bbox_inches="tight", facecolor="white")
     plt.close(fig)
-    print("  Saved fig4_group_features.{pdf,png}")
+    print(f"  Plotted {len(sal_xs)} within-group salience circles (max |beta_sal|={vmax_sal:.2f}); saved fig4_group_features.{{pdf,png}}")
 
 
 def build_fig5(coup_mean, coup_std):
-    """Fig 5: 13x34 spatial hexbin coupling across all 254 biopsies."""
-    print("\n=== Building Fig. 5 (spatial hexbin coupling) ===", flush=True)
+    """Fig 4 (file fig5_coupling): 13x34 spatial hexbin coupling + within-group salience coupling inner-circle overlay."""
+    print("\n=== Building Fig. 4 (spatial hexbin coupling + within-group salience overlay) ===", flush=True)
     def rlab(r):
         if r == "Prob_nonsalient":
             return "Non-salient (score ≤ 0)"
@@ -212,39 +244,132 @@ def build_fig5(coup_mean, coup_std):
     n_hi = int((std.to_numpy() > 0.3).sum())
     print(f"  Coupling entries with s.d. > 0.3: {n_hi}/{std.size}")
 
+    sal_coup = pd.read_csv(os.path.join(OPT_DIR, "within_group_salience_coupling_mean.csv"), index_col=0)
+    sal_coup.index = [rlab(r) for r in sal_coup.index]
+    cmap_cw = plt.get_cmap("coolwarm")
+    norm_cw = matplotlib.colors.Normalize(vmin=-1.0, vmax=1.0)
+
     g = sns.clustermap(mean, method="average", metric="correlation", cmap="coolwarm", vmin=-1, vmax=1,
-                       linewidths=0.5, linecolor="gray", figsize=(20, 10.5), dendrogram_ratio=(0.06, 0.12),
+                       linewidths=0.5, linecolor="gray", figsize=(20.5, 11.4), dendrogram_ratio=(0.06, 0.11),
                        cbar_pos=(0.015, 0.83, 0.012, 0.13),
                        cbar_kws={"label": "mean Pearson r", "ticks": [-1, -0.5, 0, 0.5, 1]})
     g.cax.yaxis.set_label_position("left")
     m_ord = mean.loc[g.data2d.index, g.data2d.columns]
     s_ord = std.loc[g.data2d.index, g.data2d.columns]
     ax = g.ax_heatmap
-    for i in range(m_ord.shape[0]):
-        for j in range(m_ord.shape[1]):
-            ax.text(j + 0.5, i + 0.5, f"{m_ord.iat[i, j]:.2f}", ha="center", va="center", fontsize=8,
-                    fontweight="bold" if s_ord.iat[i, j] > 0.3 else "normal")
+
+    sal_xs, sal_ys, sal_cs, sal_ss = [], [], [], []
+    for i, rname in enumerate(m_ord.index):
+        is_act = rname in sal_coup.index
+        for j, cname in enumerate(m_ord.columns):
+            y_txt = i + 0.30 if is_act else i + 0.50
+            ax.text(j + 0.5, y_txt, f"{m_ord.iat[i, j]:.2f}", ha="center", va="center",
+                    fontsize=7.6 if is_act else 8.0,
+                    fontweight="bold" if s_ord.iat[i, j] > 0.3 else "normal", zorder=4)
+            if is_act:
+                rs = float(sal_coup.at[rname, cname])
+                if abs(rs) >= 0.15:
+                    sal_xs.append(j + 0.5)
+                    sal_ys.append(i + 0.72)
+                    sal_cs.append(cmap_cw(norm_cw(rs)))
+                    sal_ss.append(30.0 + 140.0 * min(abs(rs), 1.0))
+
+    ax.scatter(sal_xs, sal_ys, s=sal_ss, c=sal_cs, edgecolors="#222222", linewidths=0.7, zorder=5)
     ax.set_yticklabels(ax.get_yticklabels(), rotation=0, fontsize=10.5)
     ax.set_xticklabels(ax.get_xticklabels(), rotation=90, fontsize=10)
     ax.set_xlabel("Cell feature (hexbin mean)", fontsize=12)
     ax.set_ylabel("Predicted probability (hexbin mean)", fontsize=12)
+    g.fig.suptitle(
+        "Spatial coupling: background + value = all-cells P(group g) Pearson r  ·  "
+        "inner circle ([+] rows) = within-group salience P(score > 0 | group g) Pearson r (|r| ≥ 0.15, same color scale)  ·  "
+        "bold = s.d. > 0.3",
+        fontsize=11.0, y=1.005, x=0.53,
+    )
     for ext in ("pdf", "png"):
         out = os.path.join(fc.FIG_DIR, f"fig5_coupling.{ext}")
         g.savefig(out, dpi=300, bbox_inches="tight", facecolor="white")
     plt.close("all")
-    print("  Saved fig5_coupling.{pdf,png}")
+    print(f"  Plotted {len(sal_xs)} within-group salience coupling circles; saved fig5_coupling.{{pdf,png}}")
+
+
+def load_or_compute_ovr_roc():
+    """Compute (and cache) exact held-out 12-way OvR ElasticNet ROC curves on the 51 fold-0 test biopsies."""
+    cache = os.path.join(OPT_DIR, "ovr_12groups_roc.pkl")
+    if os.path.exists(cache):
+        with open(cache, "rb") as f:
+            return pickle.load(f)
+
+    import glob
+    from sklearn.metrics import roc_auc_score, roc_curve
+    from sklearn.model_selection import StratifiedKFold
+
+    meta = pd.read_pickle(os.path.join(OPT_DIR, "cell_salience_table.pkl"))
+    sids_all = np.array(sorted(meta["sample_id"].unique()))
+    y_samp = np.array([int(meta.loc[meta["sample_id"] == s, "label"].iloc[0]) for s in sids_all])
+    _, te_idx = next(StratifiedKFold(n_splits=5, shuffle=True, random_state=42).split(sids_all, y_samp))
+    te_sids = set(sids_all[te_idx].tolist())
+
+    with open(os.path.join(OPT_DIR, "minmax_scaler_fold0.pkl"), "rb") as f:
+        scaler = pickle.load(f)
+    with open(os.path.join(OPT_DIR, "ovr_12groups_model.pkl"), "rb") as f:
+        ovr = pickle.load(f)
+
+    X_list, g_list = [], []
+    for p in sorted(glob.glob(os.path.join(fc.GRAPHS_DIR, "*.obj"))):
+        sid = fc.sample_id(p)
+        if sid not in te_sids:
+            continue
+        with open(p, "rb") as f:
+            G = pickle.load(f)
+        nodes = sorted(G.nodes)
+        X_list.append(np.stack([np.asarray(G.nodes[n]["raw"], dtype=np.float32) for n in nodes]))
+        g_list.append(np.array([int(G.nodes[n]["concept"]) for n in nodes], dtype=np.int16))
+
+    X_te = scaler.transform(np.vstack(X_list)).astype(np.float32)
+    y_te_g = np.concatenate(g_list)
+    prob_te = ovr.predict_proba(X_te)
+
+    fpr_grid = np.linspace(0.0, 1.0, 500)
+    tprs, aucs = [], []
+    ref_df = pd.read_csv(os.path.join(OPT_DIR, "ovr_12groups_metrics.csv"))
+    for i, g in enumerate(ovr.classes_):
+        yt = (y_te_g == g).astype(int)
+        auc = float(roc_auc_score(yt, prob_te[:, i]))
+        ref_auc = float(ref_df.loc[ref_df["group"].astype(str) == str(int(g)), "ovr_auroc"].iloc[0])
+        assert abs(auc - ref_auc) < 1e-4, f"OvR AUROC mismatch for group {g}: {auc} vs {ref_auc}"
+        fpr, tpr, _ = roc_curve(yt, prob_te[:, i])
+        tprs.append(np.interp(fpr_grid, fpr, tpr))
+        aucs.append(auc)
+
+    tprs = np.asarray(tprs)
+    out = dict(
+        fpr=fpr_grid,
+        tpr_macro=tprs.mean(axis=0),
+        tpr_min=tprs.min(axis=0),
+        tpr_max=tprs.max(axis=0),
+        auroc_macro=float(np.mean(aucs)),
+        auroc_min=float(np.min(aucs)),
+        auroc_max=float(np.max(aucs)),
+        per_group_auroc={int(g): a for g, a in zip(ovr.classes_, aucs)},
+    )
+    with open(cache, "wb") as f:
+        pickle.dump(out, f)
+    print(f"  Computed & cached 12-way OvR ROC: macro={out['auroc_macro']:.3f} "
+          f"(range {out['auroc_min']:.3f}-{out['auroc_max']:.3f})", flush=True)
+    return out
 
 
 def build_figA2(cos_df, roc_data):
-    """Supp Fig 2: cosine distance (score > 0 vs score <= 0) + sample-level held-out ROC curves."""
-    print("\n=== Building Supp Fig. 2 (figA2_salience) ===", flush=True)
+    """Supp Fig 3: cosine distance (score > 0 vs score <= 0) + sample-level held-out ROC curves (12-way OvR + binary)."""
+    print("\n=== Building Supp Fig. 3 (figA2_salience) ===", flush=True)
+    ovr_roc = load_or_compute_ovr_roc()
     grp_vals = cos_df[(cos_df["kind"] == "group") & cos_df["cos_sign_vs_nonsign"].notna()]["cos_sign_vs_nonsign"].to_numpy()
     clu_vals = cos_df[(cos_df["kind"] == "cluster") & cos_df["cos_sign_vs_nonsign"].notna()]["cos_sign_vs_nonsign"].to_numpy()
     print(f"  Median cosine dist (score>0 vs <=0): clusters={np.median(clu_vals):.2e} (n={len(clu_vals)}), "
           f"active groups={np.median(grp_vals):.2e} (n={len(grp_vals)})")
 
-    fig, (axA, axB) = plt.subplots(1, 2, figsize=(11.2, 4.7), facecolor="white",
-                                   gridspec_kw={"width_ratios": [1.0, 1.45], "wspace": 0.28})
+    fig, (axA, axB) = plt.subplots(1, 2, figsize=(11.4, 4.8), facecolor="white",
+                                   gridspec_kw={"width_ratios": [1.0, 1.48], "wspace": 0.28})
     for ax in (axA, axB):
         ax.set_facecolor(SURFACE)
         ax.spines["top"].set_visible(False)
@@ -266,29 +391,36 @@ def build_figA2(cos_df, roc_data):
     axA.set_title("Within-population salience separation", fontsize=10, fontweight="bold", pad=8)
     axA.tick_params(labelsize=8.2)
 
-    # Panel B: vector ROC curves (sample-level held-out split)
+    # Panel B: 12-way OvR ElasticNet (macro + min-max range) vs binary score > 0 ROC curves
     axB.plot([0, 1], [0, 1], color=LIGHT, lw=1.0, ls=":", zorder=1)
+    axB.fill_between(ovr_roc["fpr"], ovr_roc["tpr_min"], ovr_roc["tpr_max"],
+                     color=INK, alpha=0.11, zorder=2,
+                     label=f"12-way OvR range ({ovr_roc['auroc_min']:.3f}–{ovr_roc['auroc_max']:.3f})")
+    axB.plot(ovr_roc["fpr"], ovr_roc["tpr_macro"], color=INK, ls="-", lw=2.4, zorder=4,
+             label=f"12-way OvR ElasticNet (macro = {ovr_roc['auroc_macro']:.3f})")
+
     styles = [
-        ("XGBoost", INK, "-", 2.0),
-        ("MLP", DARK, "--", 1.9),
-        ("BLR", MID, "-.", 1.9),
+        ("XGBoost", DARK, "-", 1.7),
+        ("MLP", DARK, "--", 1.7),
+        ("BLR", MID, "-.", 1.8),
     ]
     for mname, col, ls, lw in styles:
         d = roc_data[(mname, "real")]
         axB.plot(d["fpr"], d["tpr"], color=col, ls=ls, lw=lw, zorder=3,
-                 label=f"{mname} (AUROC = {d['auroc']:.3f})")
-    for mname, col, ls, _ in styles:
+                 label=f"{mname}, binary score > 0 ({d['auroc']:.3f})")
+    perm_aucs = [roc_data[(m, "permuted")]["auroc"] for m, _, _, _ in styles]
+    for idx_m, (mname, _, ls, _) in enumerate(styles):
         d = roc_data[(mname, "permuted")]
         axB.plot(d["fpr"], d["tpr"], color=LIGHT, ls=ls, lw=1.1, zorder=2,
-                 label=f"{mname} permuted ({d['auroc']:.3f})")
+                 label=f"Permuted controls ({min(perm_aucs):.3f}–{max(perm_aucs):.3f})" if idx_m == 0 else None)
 
     axB.set_xlim(-0.01, 1.01)
     axB.set_ylim(-0.01, 1.01)
     axB.set_xlabel("False positive rate", fontsize=9.2)
     axB.set_ylabel("True positive rate", fontsize=9.2)
-    axB.set_title("Predicting score > 0 from 34 cell features (51 held-out biopsies)",
+    axB.set_title("Held-out prediction from 34 cell features (51 unseen biopsies)",
                   fontsize=10, fontweight="bold", pad=8)
-    axB.legend(loc="lower right", frameon=True, facecolor="white", edgecolor=GRID, fontsize=7.6)
+    axB.legend(loc="lower right", frameon=True, facecolor="white", edgecolor=GRID, fontsize=7.3)
     axB.tick_params(labelsize=8.2)
 
     for ax, letter, x in ((axA, "A", -0.15), (axB, "B", -0.12)):
