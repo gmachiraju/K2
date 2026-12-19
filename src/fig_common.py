@@ -29,9 +29,18 @@ GROUP_CMAP = colors.ListedColormap(cm.tab20.colors + cm.Pastel2.colors, name="ta
 GROUP_CMAP.set_bad(color="lightgray")
 GROUP_COLORS = [GROUP_CMAP(i) for i in range(12)]
 CELL_TYPE_COLORS = ["thistle", "orchid"]  # cell types 1, 2
-SALIENCE_COLORS = ["lightgray", "red"]  # non-salient, salient
-CLASS_COLORS = ["blue", "red"]  # class 0, class 1 (Step4)
-CLUSTER_COLOR = "brown"
+CLASS0_COLOR = "#1a1a1a"  # class 0 (<5-year survival / mortality-salient)
+CLASS1_COLOR = "#C99700"  # class 1 (>=5-year survival / survival-salient; rich gold)
+SALIENCE_COLORS = ["lightgray", CLASS1_COLOR]  # non-salient (score <= 0), survival-salient (score > 0)
+SIGNED_SALIENCE_COLORS = [CLASS0_COLOR, "lightgray", CLASS1_COLOR]  # mortality-salient (<0), neutral (=0), survival-salient (>0)
+CLASS_COLORS = [CLASS0_COLOR, CLASS1_COLOR]  # class 0 (<5-yr), class 1 (>=5-yr)
+OUTCOME_CMAP = colors.LinearSegmentedColormap.from_list(
+    "outcome_kwg", [CLASS0_COLOR, "#FFFFFF", CLASS1_COLOR], N=256
+)
+MOL_CMAP = colors.LinearSegmentedColormap.from_list(
+    "mol_bwr_muted", ["#2D6DB5", "#FFFFFF", "#C8312B"], N=256
+)
+CLUSTER_COLOR = "#4d4d4d"
 
 
 def sample_id(path):

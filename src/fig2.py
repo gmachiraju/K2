@@ -79,7 +79,10 @@ def panel_frequencies(ax, model):
     sem = lambda A: np.nan_to_num(A.std(0, ddof=1) / np.sqrt(len(A)))
     err = lambda m, s: np.vstack([np.minimum(s, np.clip(m - 1e-12, 0, None)), s])  # keep log-scale bars > 0
     x = np.arange(sig.sum())
-    for off, m, A, c, lab in ((-0.2, m0, X0[:, sig], fc.CLASS_COLORS[0], "class 0"), (0.2, m1, X1[:, sig], fc.CLASS_COLORS[1], "class 1")):
+    for off, m, A, c, lab in (
+        (-0.2, m0, X0[:, sig], fc.CLASS_COLORS[0], "class 0 (<5-yr survival)"),
+        (0.2, m1, X1[:, sig], fc.CLASS_COLORS[1], "class 1 (≥5-yr survival)"),
+    ):
         ax.bar(x + off, np.maximum(m, 1e-12), 0.4, color=c, label=lab, yerr=err(m, sem(A)), capsize=2,
                error_kw={"elinewidth": 0.8})
     ax.set_xticks(x, [s for s, k in zip(species, sig) if k], fontsize=9)
@@ -109,13 +112,14 @@ def panel_kernel_graph(ax, model):
         if w == 0 or i == j:
             continue
         (x0, y0), (x1, y1) = pos[i], pos[j]
-        ax.plot([x0, x1], [y0, y1], color="red" if w > 0 else "blue", lw=3 * abs(w) / emax, alpha=0.5, zorder=1)
+        ax.plot([x0, x1], [y0, y1], color=fc.CLASS1_COLOR if w > 0 else fc.CLASS0_COLOR,
+                lw=3 * abs(w) / emax, alpha=0.65, zorder=1)
     nmax = np.abs(nw).max()
     for i in G.nodes:
         x, y = pos[i]
         ax.scatter(x, y, s=180, color=fc.GROUP_COLORS[i], edgecolor="black", linewidth=0.5, zorder=3)
         if nw[i] != 0:  # ring: group weight (self-pair weights are on the matrix diagonal)
-            ax.scatter(x, y, s=520, facecolor="none", edgecolor="red" if nw[i] > 0 else "blue",
+            ax.scatter(x, y, s=520, facecolor="none", edgecolor=fc.CLASS1_COLOR if nw[i] > 0 else fc.CLASS0_COLOR,
                        linewidth=0.5 + 2.5 * abs(nw[i]) / nmax, zorder=2)
         ax.text(x, y, str(i), ha="center", va="center", fontsize=8, color="white", fontweight="bold", zorder=4)
     ax.set_aspect("equal")
@@ -141,7 +145,7 @@ def panel_kernel_matrix(fig, spec, model):
     ax, top, right = fig.add_subplot(sub[1, 0]), fig.add_subplot(sub[0, 0]), fig.add_subplot(sub[1, 1])
     lim = np.abs(M).max()
     Mu = np.where(np.tril(np.ones_like(M), k=-1).astype(bool), np.nan, M)  # upper triangle, as plot_matrix_view
-    im = ax.imshow(Mu, cmap="bwr", vmin=-lim, vmax=lim, interpolation="nearest")
+    im = ax.imshow(Mu, cmap=fc.OUTCOME_CMAP, vmin=-lim, vmax=lim, interpolation="nearest")
     ax.set_xticks(range(k), [str(i) for i in range(k)], fontsize=8)
     ax.set_yticks(range(k), [str(i) for i in range(k)], fontsize=8)
     for s in ax.spines.values():
@@ -151,7 +155,7 @@ def panel_kernel_matrix(fig, spec, model):
     right.barh(range(k), np.abs(nw), color=cols)
     for i, w in enumerate(nw):
         if w != 0:
-            c = "red" if w > 0 else "blue"
+            c = fc.CLASS1_COLOR if w > 0 else fc.CLASS0_COLOR
             top.text(i, abs(w), f"{w:.2f}", ha="center", va="bottom", fontsize=7, color=c)
             right.text(abs(w), i, f" {w:.2f}", ha="left", va="center", fontsize=7, color=c)
     top.set_xlim(-0.5, k - 0.5)

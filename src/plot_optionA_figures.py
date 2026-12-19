@@ -65,21 +65,24 @@ def human(n):
     return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.1f}k" if n >= 1e3 else str(n)
 
 
-def build_fig2(meta):
-    """Fig 2: identical A/B/C; D & E updated to symmetric score > 0 over ALL 254 biopsies."""
-    print("\n=== Building Fig. 2 (score > 0 in D & E) ===", flush=True)
-    model = fig2.load_model()
-    G = fig2.example_graph(fc.EXAMPLE_SAMPLE)
-    ex = meta[meta["sample_id"] == fc.EXAMPLE_SAMPLE].set_index("node")
+def build_fig2(meta, sample_id=185):
+    """Fig 2: A/D on signed example core (S185, showing both survival- and mortality-salient niches),
+    B/C kernel & frequencies, E 3-way signed salience over ALL 254 biopsies."""
+    from matplotlib.colors import TwoSlopeNorm
 
-    fig = plt.figure(figsize=(17, 14.5), facecolor="white")
+    print(f"\n=== Building Fig. 2 (S{sample_id} continuous signed prospect score in D; 3-way signed in E) ===", flush=True)
+    model = fig2.load_model()
+    G = fig2.example_graph(sample_id)
+    ex = meta[meta["sample_id"] == sample_id].set_index("node")
+
+    fig = plt.figure(figsize=(17.4, 14.5), facecolor="white")
     gs = fig.add_gridspec(2, 1, height_ratios=[0.95, 2.4], hspace=0.12)
-    top = gs[0].subgridspec(1, 4, width_ratios=[1, 1, 3.1, 2.1], wspace=0.05)
+    top = gs[0].subgridspec(1, 4, width_ratios=[1, 1, 3.05, 2.35], wspace=0.05)
     axA1, axA2 = fig.add_subplot(top[0]), fig.add_subplot(top[1])
     hx = top[2].subgridspec(2, 6, wspace=0.02, hspace=0.12)
     axH = [fig.add_subplot(hx[g // 6, g % 6]) for g in range(12)]
-    dsp = top[3].subgridspec(1, 2, wspace=0.05)
-    axD1, axD2 = fig.add_subplot(dsp[0]), fig.add_subplot(dsp[1])
+    dsp = top[3].subgridspec(1, 3, width_ratios=[1, 0.09, 1], wspace=0.12)
+    axD1, caxD, axD2 = fig.add_subplot(dsp[0]), fig.add_subplot(dsp[1]), fig.add_subplot(dsp[2])
     low = gs[1].subgridspec(1, 2, width_ratios=[2.6, 1], wspace=0.12)
     left = low[0].subgridspec(2, 1, height_ratios=[0.6, 1.6], hspace=0.28)
     axB = fig.add_subplot(left[0])
@@ -87,27 +90,56 @@ def build_fig2(meta):
     axCg, axCt = fig.add_subplot(cs[0, 0]), fig.add_subplot(cs[1, 0])
 
     nodes = list(G.nodes)
+    xy = np.array([G.nodes[n]["center_coord"] for n in nodes])
     ct = {n: G.nodes[n]["cell_type"] for n in nodes}
     fig2._map(axA1, G, [fc.CELL_TYPE_COLORS[int(ct[n]) - 1] for n in nodes], "Cell type")
     fig2._map(axA2, G, [fc.GROUP_COLORS[G.nodes[n]["concept"]] for n in nodes], "Cell group")
     for g, ax in enumerate(axH):
         fig2._hexbin(ax, G, g)
 
-    # Panel D: score > 0 salience on S87
-    s_flag = [bool(ex.at[n, "sign_saved"]) for n in nodes]
-    s_grp = [int(G.nodes[n]["concept"]) for n in nodes]
-    fig2._map(axD1, G, [fc.SALIENCE_COLORS[int(f)] for f in s_flag], "Cell salience (score > 0)")
-    fig2._map(axD2, G, [fc.GROUP_COLORS[g] if f else "lightgray" for g, f in zip(s_grp, s_flag)],
-              "Salient cells by group")
+    # Panel D1: continuous signed prospect score (neutral score==0 in light gray; !=0 on black-white-teal ramp)
+    scores = np.array([float(ex.at[n, "score_saved"]) for n in nodes])
+    s_grp = np.array([int(G.nodes[n]["concept"]) for n in nodes])
+    m_zero = scores == 0
+    m_pos = scores > 0
+    m_neg = scores < 0
+    norm_sc = TwoSlopeNorm(vmin=-100.0, vcenter=0.0, vmax=100.0)
+    from matplotlib.collections import LineCollection
+    segs = [(G.nodes[i]["center_coord"], G.nodes[j]["center_coord"]) for i, j in G.edges]
+    axD1.add_collection(LineCollection(segs, colors=(0.55, 0.55, 0.55, 0.14), linewidths=0.06, zorder=1))
+    axD1.scatter(xy[m_zero, 0], xy[m_zero, 1], s=2.5, c="#dcdcdc", linewidths=0, zorder=2)
+    sc_d1 = axD1.scatter(xy[m_pos, 0], xy[m_pos, 1], s=2.6, c=np.clip(scores[m_pos], -100, 100),
+                         cmap=fc.OUTCOME_CMAP, norm=norm_sc, linewidths=0, zorder=3)
+    axD1.scatter(xy[m_neg, 0], xy[m_neg, 1], s=3.0, c=np.clip(scores[m_neg], -100, 100),
+                 cmap=fc.OUTCOME_CMAP, norm=norm_sc, linewidths=0, zorder=4)
+    axD1.set_aspect("equal")
+    axD1.axis("off")
+    axD1.set_title("Signed prospect score", fontsize=11)
+
+    cb = fig.colorbar(sc_d1, cax=caxD)
+    cb.set_ticks([-100, 0, 100])
+    cb.set_ticklabels(["−100\n(mort.)", "0", "+100\n(surv.)"])
+    cb.ax.tick_params(labelsize=7.5, length=2, pad=2)
+    pos_c = caxD.get_position()
+    caxD.set_position([pos_c.x0 - 0.004, pos_c.y0 + 0.018, pos_c.width * 0.75, pos_c.height * 0.72])
+
+    # Panel D2: all salient (score != 0) cells colored by cell group
+    fig2._map(axD2, G, [fc.GROUP_COLORS[g] if sc != 0 else "lightgray" for g, sc in zip(s_grp, scores)],
+              "Salient cells by group\n(score ≠ 0)")
+    present = sorted(np.unique(s_grp).tolist())
+    absent = sorted(set(range(12)) - set(present))
+    print(f"  S{sample_id}: n={len(nodes)}, pos={m_pos.mean():.1%}, zero={m_zero.mean():.1%}, neg={m_neg.mean():.1%}, "
+          f"mean={scores.mean():+.1f}, absent_groups={absent}", flush=True)
 
     n_sig, n_terms = fig2.panel_frequencies(axB, model)
     fig2.panel_kernel_graph(axCg, model)
     top_w = fig2.panel_kernel_table(axCt, model)
     fig2.panel_kernel_matrix(fig, cs[:, 1], model)
 
-    # Panel E: ALL 254 biopsies under symmetric score > 0
+    # Panel E: ALL 254 biopsies under 3-way signed score (< 0, = 0, > 0)
     t_all = meta.assign(
-        salience=np.where(meta["sign_saved"], "> 0", "≤ 0"),
+        salience=np.where(meta["score_saved"] > 0, "> 0",
+                          np.where(meta["score_saved"] < 0, "< 0", "= 0")),
         cell_type=meta["cell_type"].astype(int).astype(str),
     )
     sub = low[1].subgridspec(3, 2, hspace=0.58, wspace=0.72)
@@ -116,29 +148,30 @@ def build_fig2(meta):
         ("group", "cell_type", fc.CELL_TYPE_COLORS, "% cell type per group"),
         ("cell_type", "group", fc.GROUP_COLORS, "% group per cell type"),
         ("salience", "group", fc.GROUP_COLORS, "% group vs. salience"),
-        ("cell_type", "salience", fc.SALIENCE_COLORS, "% salience per cell type"),
-        ("group", "salience", fc.SALIENCE_COLORS, "% salience per group"),
+        ("cell_type", "salience", fc.SIGNED_SALIENCE_COLORS, "% salience per cell type"),
+        ("group", "salience", fc.SIGNED_SALIENCE_COLORS, "% salience per group"),
     ]
+    sal_order = ["< 0", "= 0", "> 0"]
     axE = []
     for i, (row, col, cols, title) in enumerate(specs):
         ax = fig.add_subplot(sub[i // 2, i % 2])
         pct = pd.crosstab(t_all[row], t_all[col], normalize="index") * 100
         if col == "salience":
-            pct = pct.reindex(columns=["≤ 0", "> 0"], fill_value=0.0)
+            pct = pct.reindex(columns=sal_order, fill_value=0.0)
         if row == "salience":
-            pct = pct.reindex(index=["≤ 0", "> 0"])
+            pct = pct.reindex(index=sal_order)
         bottom = np.zeros(len(pct))
         for j, c in enumerate(pct.columns):
             ax.bar(range(len(pct)), pct[c], bottom=bottom, color=cols[j],
-                   width=0.8 if len(pct) > 2 else 0.6, label=str(c))
+                   width=0.8 if len(pct) > 3 else 0.65, label=str(c))
             bottom += pct[c].to_numpy()
-        ax.set_xticks(range(len(pct)), [str(v) for v in pct.index], fontsize=7 if len(pct) > 2 else 8)
+        ax.set_xticks(range(len(pct)), [str(v) for v in pct.index], fontsize=7 if len(pct) > 3 else 8)
         ax.set_ylim(0, 100)
         ax.tick_params(axis="y", labelsize=7)
         ax.set_title(title, fontsize=9)
         if i in (0, 3, 4):
             ax.legend(fontsize=6, frameon=False, bbox_to_anchor=(1.0, 1.0), loc="upper left", handlelength=1,
-                      title={"cell_type": "Cell type", "group": "Group", "salience": "Salience"}[col],
+                      title={"cell_type": "Cell type", "group": "Group", "salience": "Score"}[col],
                       title_fontsize=6)
         axE.append(ax)
 
@@ -149,7 +182,7 @@ def build_fig2(meta):
         out = os.path.join(fc.FIG_DIR, f"fig2_cell_groups.{ext}")
         fig.savefig(out, dpi=300, bbox_inches="tight", facecolor="white")
     plt.close(fig)
-    print(f"  S87 score>0: {np.mean(s_flag):.1%}; saved fig2_cell_groups.{{pdf,png}} (B: {n_sig}/{n_terms})")
+    print(f"  S{sample_id} pos={m_pos.mean():.1%} neg={m_neg.mean():.1%}; saved fig2_cell_groups.{{pdf,png}} (B: {n_sig}/{n_terms})")
 
 
 def build_fig4(betas_df, vol_df):
@@ -167,7 +200,7 @@ def build_fig4(betas_df, vol_df):
     sal_path = os.path.join(OPT_DIR, "within_group_salience_betas.csv")
     sal_df = pd.read_csv(sal_path, index_col=0).reindex(columns=feats)
     vmax_sal = float(np.abs(sal_df.to_numpy()).max())
-    cmap_bwr = plt.get_cmap("bwr")
+    cmap_mol = fc.MOL_CMAP
     norm_sal = matplotlib.colors.Normalize(vmin=-vmax_sal, vmax=vmax_sal)
 
     vmax = np.abs(beta).max()
@@ -177,7 +210,7 @@ def build_fig4(betas_df, vol_df):
     cax1 = fig.add_subplot(gs[0, 1])
     cax2 = fig.add_subplot(gs[1, 1])
 
-    im = ax.imshow(beta, cmap="bwr", vmin=-vmax, vmax=vmax, aspect="auto")
+    im = ax.imshow(beta, cmap=cmap_mol, vmin=-vmax, vmax=vmax, aspect="auto")
     ax.set_xticks(np.arange(len(feats)), feats, rotation=90, fontsize=11)
     ylabels = [f"Group {g} {'[+]' if g in ACTIVE_GROUPS else '[−]'}" for g in groups]
     ax.set_yticks(np.arange(len(groups)), ylabels, fontsize=12)
@@ -205,14 +238,14 @@ def build_fig4(betas_df, vol_df):
                 if abs(bs) >= 0.5:
                     sal_xs.append(j)
                     sal_ys.append(i + 0.21)
-                    sal_cs.append(cmap_bwr(norm_sal(bs)))
+                    sal_cs.append(cmap_mol(norm_sal(bs)))
                     sal_ss.append(38.0 + 185.0 * min(abs(bs) / vmax_sal, 1.0))
 
     ax.scatter(sal_xs, sal_ys, s=sal_ss, c=sal_cs, edgecolors="#222222", linewidths=0.75, zorder=5)
 
     cbar1 = fig.colorbar(im, cax=cax1)
     cbar1.set_label("Cell color: 12-way OvR β\n(all cells of group vs. rest)", fontsize=10.5)
-    sm_sal = plt.cm.ScalarMappable(cmap=cmap_bwr, norm=norm_sal)
+    sm_sal = plt.cm.ScalarMappable(cmap=cmap_mol, norm=norm_sal)
     sm_sal.set_array([])
     cbar2 = fig.colorbar(sm_sal, cax=cax2)
     cbar2.set_label("Inner circle ([+] rows): within-group\nsalience β (score > 0 vs. score ≤ 0)", fontsize=10.5)

@@ -43,7 +43,7 @@ def panel_pca(ax, keys, X):
     ev = pca.explained_variance_ratio_
     clu = np.array([k[0] == "cluster" for k in keys])
     idx = [k[1] for k in keys]
-    ax.scatter(*Z[clu].T, marker="d", s=120, alpha=0.65, c=fc.CLUSTER_COLOR, label="Clusters")
+    ax.scatter(*Z[clu].T, marker="d", s=120, alpha=0.72, c=fc.CLUSTER_COLOR, edgecolor="k", linewidth=0.35, label="Clusters")
     ax.scatter(*Z[~clu].T, marker="o", s=120, alpha=0.65, c=[fc.GROUP_COLORS[i] for i, c_ in zip(idx, clu) if not c_],
                edgecolor="k", linewidth=0.3, label="Groups")
     dx = 0.025 * np.ptp(Z[:, 0])
@@ -94,7 +94,7 @@ def panel_cv(ax):
     cv = np.array([cv_geometric(d) for d in data])
     ci = np.array([bootstrap_ci(d, cv_geometric) for d in data])
     ax.bar(range(3), cv, yerr=np.vstack([cv - ci[:, 0], ci[:, 1] - cv]), capsize=4, edgecolor="black",
-           color=[fc.CLUSTER_COLOR, "gray", "white"], linewidth=0.8)
+           color=[fc.CLUSTER_COLOR, "#a8a8a8", "white"], linewidth=0.8)
     ax.set_xticks(range(3), ["Between\nclusters", "Between\ngroups", "Between\nclusters\n& groups"], fontsize=9)
     ax.set_ylabel("Coefficient of variation")
     ax.set_title("CV of cosine distances (geometric)")

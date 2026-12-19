@@ -122,7 +122,7 @@ def main():
         sc_ref = draw_tissue(
             ax0, G, nodes, np.clip(scores, -120, 120),
             f"Raw prospect score\n(mean {scores.mean():+.1f})",
-            cmap="bwr", norm=norm,
+            cmap=fc.OUTCOME_CMAP, norm=norm,
         )
         ax0.text(-0.08, 0.5, row_title, transform=ax0.transAxes, rotation=90,
                  va="center", ha="center", fontsize=10.5, fontweight="bold")
@@ -152,7 +152,7 @@ def main():
     # Colorbar for Col 0
     cax = fig.add_axes([0.925, 0.54, 0.012, 0.32])
     cb = fig.colorbar(sc_ref, cax=cax)
-    cb.set_label("Held-out prospect score\n(clipped ±120)", fontsize=8.5)
+    cb.set_label("Held-out prospect score\n(+ survival / − mortality; ±120)", fontsize=8.3)
     cb.ax.tick_params(labelsize=8)
 
     # Legend for active groups in Col 3

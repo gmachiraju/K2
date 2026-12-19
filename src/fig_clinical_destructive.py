@@ -47,13 +47,14 @@ CLINICAL_CSV = os.path.join(fc.HAZY_DATA, "GE_Lung", "full_clinical.csv")
 META_PKL = os.path.join(OPT, "cell_salience_table.pkl")
 COUNTS_PKL = os.path.join(fc.OUT, "prospect_neighbor_counts.pkl")
 VAL_CSV = os.path.join(OPT, "clinical_stage_validation.csv")
+LASSO_CSV = os.path.join(OPT, "clinical_boundary_lasso.csv")
 BORDER_CSV = os.path.join(OPT, "group10_border_summary.csv")
 BETAS_CSV = os.path.join(OPT, "betas_12groups.csv")
 
 EXAMPLE_C0_SID = 19  # AJCC Stage IA squamous, deceased at 10.7 months, 33.7% Group 10, 0% Group 8
 
 INK, DARK, MUTED, LIGHT, GRID, SURFACE = "#111111", "#333333", "#666666", "#b8b8b4", "#e6e6e2", "#fcfcfb"
-RED, BLUE = "#C8312B", "#2D6DB5"
+GOLD, GOLD_TXT, MORT = fc.CLASS1_COLOR, "#9A7200", fc.CLASS0_COLOR  # survival-salient (#C99700), mortality-salient (#1a1a1a)
 
 NICE = {
     "PHISTONEH3": "pHistone H3",
@@ -92,13 +93,13 @@ def compute_cox_rows():
 
     rows = []
     specs = [
-        ("Protective score > 0\n(per s.d.)", "frac_pos", BLUE, True),
-        ("Destructive Group 10\n(per s.d.)", "g10", RED, True),
-        ("All score < 0 combined\n(per s.d.)", "frac_neg", MUTED, False),
-        ("Group 8 (74% of score < 0)\n(per s.d.)", "g8", MUTED, False),
+        ("Survival-salient score > 0\n(per s.d.)", "frac_pos", GOLD, True, "o", GOLD, GOLD_TXT),
+        ("Mortality-salient Group 10\n(per s.d.)", "g10", MORT, True, "o", MORT, MORT),
+        ("All score < 0 combined\n(per s.d.)", "frac_neg", MUTED, False, "o", MUTED, MUTED),
+        ("Group 8 (74% of score < 0)\n(per s.d.)", "g8", MUTED, False, "o", MUTED, MUTED),
     ]
     stage_row = None
-    for label, col, color, sig_color in specs:
+    for label, col, color, sig_color, mk, mfc, txt_color in specs:
         z = (dfm[col] - dfm[col].mean()) / dfm[col].std()
         X = pd.concat([z.rename("z"), dfm[["stage_ord", "is_A", "is_S", "age_z", "sex"]]], axis=1)
         fit = PHReg(dfm["survival"], X, status=dfm["event"]).fit()
@@ -106,13 +107,13 @@ def compute_cox_rows():
         rows.append(dict(
             label=label, hr=float(np.exp(fit.params[0])),
             lo=float(np.exp(ci[0, 0])), hi=float(np.exp(ci[0, 1])),
-            p=float(fit.pvalues[0]), color=color, bold=sig_color,
+            p=float(fit.pvalues[0]), color=color, txt_color=txt_color, bold=sig_color, marker=mk, mfc=mfc,
         ))
         if col == "frac_pos":
             stage_row = dict(
                 label="AJCC Stage\n(per stage, benchmark)", hr=float(np.exp(fit.params[1])),
                 lo=float(np.exp(ci[1, 0])), hi=float(np.exp(ci[1, 1])),
-                p=float(fit.pvalues[1]), color=INK, bold=True,
+                p=float(fit.pvalues[1]), color=DARK, txt_color=DARK, bold=True, marker="D", mfc="white",
             )
     rows.append(stage_row)
     return rows
@@ -167,13 +168,14 @@ def find_best_zoom_box(xy, grp, n10, box_frac=0.34):
 def main():
     cox_rows = compute_cox_rows()
     val = pd.read_csv(VAL_CSV).set_index("analysis")
+    ldf = pd.read_csv(LASSO_CSV).set_index("model")
     bdf = pd.read_csv(BORDER_CSV)
     xy, grp, n10, p4, segs = load_example_c0(EXAMPLE_C0_SID)
     zx0, zy0, zx1, zy1 = find_best_zoom_box(xy, grp, n10, box_frac=0.34)
 
-    fig = plt.figure(figsize=(15.8, 9.8), facecolor="white")
+    fig = plt.figure(figsize=(16.2, 9.8), facecolor="white")
     gs_outer = fig.add_gridspec(2, 1, height_ratios=[1.05, 1.00], hspace=0.33)
-    gs_top = gs_outer[0].subgridspec(1, 4, width_ratios=[1.30, 1.15, 1.38, 0.07], wspace=0.46)
+    gs_top = gs_outer[0].subgridspec(1, 4, width_ratios=[1.24, 1.44, 1.32, 0.07], wspace=0.44)
     gs_bot = gs_outer[1].subgridspec(1, 4, width_ratios=[1.15, 1.15, 1.15, 0.06], wspace=0.14)
 
     axA = fig.add_subplot(gs_top[0, 0])
@@ -203,7 +205,11 @@ def main():
         axA.plot([r["lo"], r["hi"]], [y, y], color=r["color"], lw=2.2, zorder=3)
         axA.plot([r["lo"], r["lo"]], [y - 0.11, y + 0.11], color=r["color"], lw=1.4, zorder=3)
         axA.plot([r["hi"], r["hi"]], [y - 0.11, y + 0.11], color=r["color"], lw=1.4, zorder=3)
-        axA.scatter([r["hr"]], [y], s=62, color=r["color"], edgecolors="white", lw=0.7, zorder=4)
+        axA.scatter(
+            [r["hr"]], [y], s=58 if r["marker"] == "D" else 62, marker=r["marker"],
+            facecolor=r["mfc"], edgecolors=r["color"] if r["mfc"] == "white" else "white",
+            lw=1.4 if r["mfc"] == "white" else 0.7, zorder=4,
+        )
         if r["p"] < 0.001:
             p_txt = f"p = {r['p']:.1e}"
         elif r["p"] < 0.01:
@@ -212,7 +218,7 @@ def main():
             p_txt = f"p = {r['p']:.3f}"
         axA.text(
             2.62, y, f"{r['hr']:.2f} ({r['lo']:.2f}–{r['hi']:.2f})\n{p_txt}",
-            va="center", ha="left", fontsize=7.5, color=r["color"],
+            va="center", ha="left", fontsize=7.5, color=r["txt_color"],
             fontweight="bold" if r["bold"] else "normal",
         )
 
@@ -227,45 +233,65 @@ def main():
     axA.set_ylim(-0.65, 5.05)
     axA.set_xlabel("Multivariable Cox hazard ratio (95% CI)", fontsize=9.0, color=INK)
     axA.set_title("Stage-adjusted survival hazard\n(n = 253, 94 deaths)", fontsize=9.8, fontweight="bold", pad=8)
-    axA.text(0.60, 4.78, "← Protective", fontsize=7.8, color=BLUE, ha="center", fontweight="bold")
-    axA.text(1.65, 4.78, "Destructive →", fontsize=7.8, color=RED, ha="center", fontweight="bold")
+    axA.text(0.60, 4.78, "← Protective", fontsize=7.8, color=GOLD_TXT, ha="center", fontweight="bold")
+    axA.text(1.65, 4.78, "Destructive →", fontsize=7.8, color=MORT, ha="center", fontweight="bold")
     axA.tick_params(axis="x", labelsize=8.1)
 
-    # ---------------- Panel B: Within-Stage AUROC + Clinical CV Gain ----------------
+    # ---------------- Panel B: Within-Stage AUROC + 5x5 CV Clinical Gain + KM Bayes Ceiling ----------------
+    from plot_verification_summary import compute_km_bayes_ceiling
+    bayes_ceil, _, _, _ = compute_km_bayes_ceiling()
+
     b_labels = [
         f"Stage I\n(n={int(val.at['within_stage_Stage I','n'])})",
         f"Stage II\n(n={int(val.at['within_stage_Stage II','n'])})",
         f"Stage III–IV\n(n={int(val.at['within_stage_Stage III-IV','n'])})",
-        "Clinical\nonly",
-        "Clinical +\nscore > 0",
+        "Clin.\nonly",
+        "+ flag\nfrac",
+        "+ bnd &\nkernel",
+        "+ full\ntopo",
     ]
     b_vals = [
         float(val.at["within_stage_Stage I", "value"]),
         float(val.at["within_stage_Stage II", "value"]),
         float(val.at["within_stage_Stage III-IV", "value"]),
-        float(val.at["cv5_clinical_only", "value"]),
-        float(val.at["cv5_clinical_plus_frac_ho", "value"]),
+        float(ldf.at["clinical_only", "auroc_mean"]),
+        float(ldf.at["clinical_plus_frac", "auroc_mean"]),
+        float(ldf.at["clinical_plus_boundaries_kernel", "auroc_mean"]),
+        float(ldf.at["clinical_plus_full_topo_ridge", "auroc_mean"]),
     ]
-    xs = np.array([0.0, 1.15, 2.30, 3.85, 5.00])
-    cols = [BLUE, BLUE, BLUE, LIGHT, INK]
+    b_errs = [
+        0.0, 0.0, 0.0,
+        float(ldf.at["clinical_only", "auroc_sd"]),
+        float(ldf.at["clinical_plus_frac", "auroc_sd"]),
+        float(ldf.at["clinical_plus_boundaries_kernel", "auroc_sd"]),
+        float(ldf.at["clinical_plus_full_topo_ridge", "auroc_sd"]),
+    ]
+    xs = np.array([0.0, 0.96, 1.92, 3.22, 4.18, 5.14, 6.10])
+    cols = [GOLD, GOLD, GOLD, "#c8c8c4", "#92928e", "#525250", MORT]
+    axB.axhspan(bayes_ceil, 0.895, color="#ecece8", zorder=0)
     axB.grid(True, axis="y", color=GRID, lw=0.6, zorder=0)
-    axB.axhline(0.5, color=MUTED, ls="--", lw=0.9, zorder=1)
-    axB.axvline(3.08, color=LIGHT, ls=":", lw=1.0, zorder=1)
-    axB.bar(xs, b_vals, width=0.72, color=cols, edgecolor=INK, linewidth=0.7, zorder=3)
-    for x, v in zip(xs, b_vals):
-        axB.text(x, v + 0.012, f"{v:.3f}" if x > 3.1 else f"{v:.2f}",
-                 ha="center", va="bottom", fontsize=7.9, fontweight="bold", color=INK)
+    axB.axhline(0.50, color=MUTED, ls="--", lw=0.9, zorder=1)
+    axB.axhline(bayes_ceil, color="#333333", ls="-", lw=1.15, zorder=2)
+    axB.axvline(2.57, color=LIGHT, ls=":", lw=1.0, zorder=1)
+    axB.bar(xs, b_vals, width=0.66, color=cols, edgecolor=INK, linewidth=0.7, zorder=3)
+    axB.errorbar(xs[3:], b_vals[3:], yerr=b_errs[3:], fmt="none", ecolor=INK, elinewidth=1.0, capsize=2.3, zorder=4)
+    for i, (x, v, e) in enumerate(zip(xs, b_vals, b_errs)):
+        axB.text(x, v + e + 0.010, f"{v:.3f}" if i >= 3 else f"{v:.2f}",
+                 ha="center", va="bottom", fontsize=6.7, fontweight="bold", color=INK)
+    delta_full = b_vals[6] - b_vals[3]
     axB.annotate(
-        "+0.075", xy=(5.00, b_vals[4] + 0.045), xytext=(4.10, 0.725),
-        ha="center", fontsize=8.0, fontweight="bold", color=INK,
+        f"+{delta_full:.3f}", xy=(xs[6], b_vals[6] + b_errs[6] + 0.042), xytext=(xs[4] + 0.15, 0.784),
+        ha="center", fontsize=7.3, fontweight="bold", color=INK,
         arrowprops=dict(arrowstyle="->", color=INK, lw=0.95),
     )
-    axB.text(1.15, 0.815, "Within-stage OOF score > 0", ha="center", fontsize=7.5, color=BLUE, fontweight="bold")
-    axB.text(4.42, 0.815, "5-fold CV", ha="center", fontsize=7.5, color=INK, fontweight="bold")
+    axB.text(0.96, 0.788, "Within-stage\nOOF score > 0", ha="center", va="bottom", fontsize=6.9, color=GOLD_TXT, fontweight="bold")
+    axB.text(4.66, 0.808, "5×5 CV (nested)", ha="center", va="bottom", fontsize=6.9, color=INK, fontweight="bold")
+    axB.text(3.05, bayes_ceil + 0.008, f"KM Bayes ceiling ({bayes_ceil:.2f})",
+             ha="center", va="bottom", fontsize=7.0, fontweight="bold", color="#222222")
     axB.set_xticks(xs)
-    axB.set_xticklabels(b_labels, fontsize=7.5, color=INK)
-    axB.set_xlim(-0.65, 5.65)
-    axB.set_ylim(0.42, 0.855)
+    axB.set_xticklabels(b_labels, fontsize=6.4, color=INK)
+    axB.set_xlim(-0.56, 6.66)
+    axB.set_ylim(0.42, 0.885)
     axB.set_ylabel("Five-year survival AUROC", fontsize=9.0, color=INK)
     axB.set_title("Stratification within AJCC stages\nand clinical gain", fontsize=9.8, fontweight="bold", pad=8)
     axB.tick_params(axis="y", labelsize=8.2)
